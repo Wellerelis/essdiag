@@ -92,12 +92,17 @@ python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 ```
 
-Установка с TestPyPI (зависимость `numpy` берется с основного PyPI):
+Установка готового пакета из релиза на GitHub (собирать ничего не нужно,
+`numpy` поставится автоматически):
 
 ```bash
-pip install --index-url https://test.pypi.org/simple/ \
-            --extra-index-url https://pypi.org/simple/ essdiag
+pip install https://github.com/Wellerelis/essdiag/releases/download/v0.2.0/essdiag-0.2.0-py3-none-any.whl
 ```
+
+Тот же файл `essdiag-0.2.0-py3-none-any.whl` и архив исходников
+`essdiag-0.2.0.tar.gz` можно скачать вручную со страницы релиза
+[v0.2.0](https://github.com/Wellerelis/essdiag/releases/tag/v0.2.0) и поставить
+командой `pip install essdiag-0.2.0-py3-none-any.whl`.
 
 Установка из исходников:
 
@@ -108,11 +113,8 @@ pip install .                    # обычная установка
 pip install -e ".[test]"         # режим разработки вместе с pytest
 ```
 
-Установка из собранного дистрибутива:
-
-```bash
-pip install dist/essdiag-0.1.0-py3-none-any.whl
-```
+После установки в окружении появляются пакет `essdiag` (для `import essdiag`)
+и команда `essdiag` (это файл `bin/essdiag` из репозитория).
 
 ### Использование из Python
 
@@ -185,11 +187,12 @@ OshibkaVesov веса не могут быть отрицательными, н�
 
 ### Использование из командной строки
 
-После установки доступны два равнозначных способа запуска:
+После установки программа запускается командой `essdiag`. Это файл
+`bin/essdiag` из репозитория: pip копирует его в папку `bin` виртуального
+окружения, поэтому команда доступна из любой папки.
 
 ```bash
 essdiag input.csv --threshold 0.5
-python -m essdiag input.csv --threshold 0.5
 ```
 
 | Аргумент | Назначение |
@@ -312,6 +315,12 @@ essdiag weights.csv && python analiz.py
 | `OshibkaVhodnyhDannyh` | общее исключение пакета, наследник `ValueError` |
 | `OshibkaVesov` | некорректные веса, свойство `pozitsiya` |
 | `OshibkaPoroga` | некорректный порог |
+| `essdiag.core.sobrat_podrobnosti(vesa) -> dict` | подробная сводка по весам (флаг `--podrobno`) |
+| `essdiag.reader.prochitat_vesa(put) -> VesaIzFaila` | веса из CSV-файла с номерами строк |
+| `essdiag.constants` | все константы: порог по умолчанию, тексты, коды возврата |
+
+Все это доступно после одной строки `import essdiag`, например
+`essdiag.constants.POROG_PO_UMOLCHANIYU`.
 
 Подробная документация каждой функции и класса находится в докстрингах:
 
@@ -323,40 +332,49 @@ help(essdiag.diagnose_weights)
 
 ```
 essdiag/
+├── bin/
+│   └── essdiag              программа командной строки, "лицо" проекта
+├── essdiag/                 пакет
+│   ├── __init__.py          публичный интерфейс, import essdiag
+│   ├── constants.py         все константы пакета и программы
+│   ├── validation.py        проверка весов и порога, исключения
+│   ├── core.py              расчет ESS, WeightDiagnosis, diagnose_weights, подробная сводка
+│   ├── reader.py            чтение весов из CSV-файла с номерами строк
+│   └── py.typed             маркер наличия аннотаций типов
+├── tests/
+│   ├── test_essdiag.sh      тест программы essdiag из командной строки
+│   └── test_core.py         модульные тесты функций пакета (pytest)
 ├── pyproject.toml           метаданные, зависимости, настройки ruff, pyright, pytest
 ├── README.md                этот файл
 ├── LICENSE                  лицензия MIT
-├── .gitignore               служебные файлы, которые не попадают в git
-├── src/essdiag/
-│   ├── __init__.py          публичный интерфейс и версия
-│   ├── core.py              расчет ESS, WeightDiagnosis, diagnose_weights
-│   ├── validation.py        проверка весов и порога, исключения
-│   ├── __main__.py          интерфейс командной строки
-│   └── py.typed             маркер наличия аннотаций типов
-└── tests/
-    └── test_core.py         модульные тесты pytest
+└── .gitignore               служебные файлы, которые не попадают в git
 ```
 
-Расчетные функции модуля `core` сами ничего не проверяют: все проверки
-собраны в модуле `validation`, поэтому каждая ошибка обнаруживается в одном
-месте и сопровождается понятным сообщением. Модуль `__main__` только читает
-файл, вызывает публичные функции и печатает результат.
+Программа `bin/essdiag` подключает пакет одной строкой `import essdiag`:
+разбирает аргументы, читает файл через `essdiag.reader`, вызывает
+`essdiag.diagnose_weights` и печатает результат. Сам пакет ничего не знает
+о командной строке. Внутри пакета модуль `constants` ничего не импортирует,
+`validation` проверяет все входные данные, а `core` и `reader` опираются на
+него, поэтому каждая ошибка обнаруживается в одном месте и сопровождается
+понятным сообщением.
 
 ### Разработка
 
 Все команды выполняются из корня репозитория (папки с `pyproject.toml`):
 
 ```bash
-pip install -e ".[dev]"          # пакет, pytest, ruff, pyright, build, twine
-pytest -q                        # тесты и примеры из докстрингов
-ruff check .                     # стиль, PEP8, строка до 120 символов, полнота документации
-pyright                          # проверка типов в режиме strict
-python -m build                  # сборка sdist и wheel в папку dist/
-python -m twine upload --repository testpypi dist/*
+pip install -e ".[dev]"          # пакет и команда essdiag, pytest, ruff, pyright, build, twine
+bash tests/test_essdiag.sh       # тест программы essdiag из командной строки
+pytest -q                        # тесты функций пакета и примеры из докстрингов
+ruff check .                     # стиль, PEP8, строка до 120 символов, полнота документации, включая bin/essdiag
+pyright                          # проверка типов пакета и тестов в режиме strict
+python -m build                  # сборка sdist и wheel в папку dist/ для релиза
 ```
 
 Набор `test` (`pip install -e ".[test]"`) ставит только pytest и нужен,
-чтобы просто запустить тесты.
+чтобы просто запустить тесты. pyright проверяет только файлы с расширением
+`.py`, поэтому `bin/essdiag` для него проверяется копией с расширением:
+`cp bin/essdiag /tmp/essdiag_bin.py && pyright /tmp/essdiag_bin.py`.
 
 Документация написана в стиле Google: у каждого модуля развернутое описание
 с примером использования, у каждой функции, метода и свойства разделы
@@ -412,12 +430,14 @@ verdict also warns when all weights are equal and when ESS is below 10.
 Python 3.10 or newer is required.
 
 ```bash
-pip install --index-url https://test.pypi.org/simple/ \
-            --extra-index-url https://pypi.org/simple/ essdiag
+pip install https://github.com/Wellerelis/essdiag/releases/download/v0.2.0/essdiag-0.2.0-py3-none-any.whl
 ```
 
+The wheel and the source archive are attached to the
+[v0.2.0 release](https://github.com/Wellerelis/essdiag/releases/tag/v0.2.0).
 From source: `git clone https://github.com/Wellerelis/essdiag.git`, then
-`pip install .` in the cloned folder.
+`pip install .` in the cloned folder. Installation provides the `essdiag`
+package and the `essdiag` command (the `bin/essdiag` script).
 
 ### Python usage
 
@@ -446,7 +466,6 @@ weights, with the index of the first bad value in `pozitsiya`) and
 
 ```bash
 essdiag input.csv --threshold 0.5
-python -m essdiag input.csv --threshold 0.5
 ```
 
 The input is a CSV file with one column of weights; an optional header line,
@@ -469,6 +488,7 @@ the file.
 
 ```bash
 pip install -e ".[dev]"
+bash tests/test_essdiag.sh
 pytest -q
 ruff check . && pyright
 python -m build

@@ -6,9 +6,11 @@
 один раз, в одном месте, и сопровождается понятным сообщением с указанием места первого некорректного значения.
 
 Связи с другими модулями:
+    essdiag.constants: границы порога, виды массивов numpy, ключи словаря и тексты ошибок.
     essdiag.core вызывает proverit_vesa и proverit_porog перед каждым расчетом.
-    essdiag.__main__ вызывает razobrat_chislo при чтении CSV-файла и proverit_porog при разборе --threshold,
-    а свойство OshibkaVesov.pozitsiya использует, чтобы назвать номер строки файла с плохим весом.
+    essdiag.reader вызывает razobrat_chislo при чтении CSV-файла и возбуждает OshibkaVesov при ошибке формата.
+    Программа bin/essdiag вызывает proverit_porog при разборе --threshold, а свойство OshibkaVesov.pozitsiya
+    использует, чтобы назвать номер строки файла с плохим весом.
 
 Правила приведения типов:
     Целые и вещественные числа (Python и numpy) принимаются как есть.
@@ -48,52 +50,26 @@
 
 import math
 from numbers import Real
-from typing import Final
 
 import numpy as np
 import numpy.typing as npt
 
-MINIMALNYI_POROG: Final[float] = 0.0
-"""Нижняя граница допустимого порога доли ESS (включительно)."""
-
-MAKSIMALNYI_POROG: Final[float] = 1.0
-"""Верхняя граница допустимого порога доли ESS (включительно)."""
-
-TREBUEMAYA_RAZMERNOST: Final[int] = 1
-"""Число измерений массива весов: веса описывают одну выборку, поэтому один вес приходится на одно наблюдение."""
-
-DESYATICHNAYA_ZAPYATAYA: Final[str] = ","
-"""Десятичный разделитель, принятый в русской записи чисел."""
-
-DESYATICHNAYA_TOCHKA: Final[str] = "."
-"""Десятичный разделитель, который понимает встроенная функция float."""
-
-CHISLOVYE_VIDY_NUMPY: Final[frozenset[str]] = frozenset({"i", "u", "f"})
-"""Виды типов numpy (dtype.kind), которые сразу приводятся к float64: i целые со знаком, u без знака, f вещественные."""
-
-POELEMENTNYE_VIDY_NUMPY: Final[frozenset[str]] = frozenset({"U", "O"})
-"""Виды типов numpy, которые разбираются поэлементно: U массив строк, O массив произвольных объектов."""
-
-LOGICHESKII_VID_NUMPY: Final[str] = "b"
-"""Вид типа numpy (dtype.kind) для логических значений True и False."""
-
-KLYUCH_CHISLO_OTMECHENNYH: Final[str] = "chislo_otmechennyh"
-"""Ключ словаря poisk_otmechennyh: сколько элементов отмечено в маске."""
-
-KLYUCH_PERVYI_INDEKS: Final[str] = "pervyi_indeks"
-"""Ключ словаря poisk_otmechennyh: индекс (с нуля) первого отмеченного элемента."""
-
-SOOBSHCHENIE_PUSTAYA_STROKA: Final[str] = "пустая строка не является записью числа"
-"""Текст ошибки razobrat_chislo для строки, в которой нет ничего, кроме пробелов."""
-
-SOOBSHCHENIE_PUSTOI_MASSIV: Final[str] = "массив весов пуст, диагностировать нечего"
-"""Текст ошибки proverit_vesa для пустого массива весов."""
-
-SOOBSHCHENIE_LOGICHESKII_MASSIV: Final[str] = "веса не могут быть логическими значениями True и False, передайте числа"
-"""Текст ошибки proverit_vesa для массива, целиком состоящего из логических значений."""
-
-SOOBSHCHENIE_NULEVAYA_SUMMA: Final[str] = "сумма весов равна нулю, хотя бы один вес должен быть больше нуля"
-"""Текст ошибки proverit_vesa для массива, в котором все веса нулевые."""
+from essdiag.constants import (
+    CHISLOVYE_VIDY_NUMPY,
+    DESYATICHNAYA_TOCHKA,
+    DESYATICHNAYA_ZAPYATAYA,
+    KLYUCH_CHISLO_OTMECHENNYH,
+    KLYUCH_PERVYI_INDEKS,
+    LOGICHESKII_VID_NUMPY,
+    MAKSIMALNYI_POROG,
+    MINIMALNYI_POROG,
+    POELEMENTNYE_VIDY_NUMPY,
+    SOOBSHCHENIE_LOGICHESKII_MASSIV,
+    SOOBSHCHENIE_NULEVAYA_SUMMA,
+    SOOBSHCHENIE_PUSTAYA_STROKA,
+    SOOBSHCHENIE_PUSTOI_MASSIV,
+    TREBUEMAYA_RAZMERNOST,
+)
 
 
 class OshibkaVhodnyhDannyh(ValueError):
@@ -409,3 +385,7 @@ def proverit_porog(porog: float | str) -> float:
         raise OshibkaPoroga(f"порог должен лежать в отрезке [{MINIMALNYI_POROG}, {MAKSIMALNYI_POROG}], "
                             f"получено: {chislovoi_porog}")
     return chislovoi_porog
+
+
+if __name__ == "__main__":
+    pass

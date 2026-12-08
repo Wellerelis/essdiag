@@ -49,33 +49,34 @@ dev = [
     "twine>=5.0",
 ]
 
-[project.scripts]
-essdiag = "essdiag.__main__:diagnostika_iz_komandnoi_stroki"
-
 [project.urls]
 Homepage = "https://github.com/Wellerelis/essdiag"
 Repository = "https://github.com/Wellerelis/essdiag"
-Source = "https://github.com/Wellerelis/essdiag/tree/main/src/essdiag"
+Source = "https://github.com/Wellerelis/essdiag/tree/main/essdiag"
 Issues = "https://github.com/Wellerelis/essdiag/issues"
 
+[tool.setuptools]
+script-files = ["bin/essdiag"]
+
 [tool.setuptools.dynamic]
-version = { attr = "essdiag.__version__" }
+version = { attr = "essdiag.constants.VERSIYA_PAKETA" }
 
 [tool.setuptools.packages.find]
-where = ["src"]
+include = ["essdiag"]
 
 [tool.setuptools.package-data]
 essdiag = ["py.typed"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "src"]
+testpaths = ["tests", "essdiag"]
 addopts = "--doctest-modules"
-pythonpath = ["src"]
+pythonpath = ["."]
 
 [tool.ruff]
 line-length = 120
 target-version = "py310"
-src = ["src", "tests"]
+src = ["."]
+extend-include = ["bin/essdiag"]
 
 [tool.ruff.lint]
 select = [
@@ -104,4 +105,4 @@ convention = "google"
 [tool.pyright]
 typeCheckingMode = "strict"
 pythonVersion = "3.10"
-include = ["src", "tests"]
+include = ["essdiag", "tests"]

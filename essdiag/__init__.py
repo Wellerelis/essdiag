@@ -17,16 +17,21 @@
     WeightDiagnosis: неизменяемый результат диагностики с полями ess, ess_fraction, reliable и message.
     OshibkaVhodnyhDannyh, OshibkaVesov, OshibkaPoroga: исключения пакета, наследники ValueError. У OshibkaVesov
     есть свойство pozitsiya с индексом первого некорректного веса.
+    constants, validation, core, reader: модули пакета, доступные после import essdiag как essdiag.constants
+    и так далее.
     __version__: версия пакета.
 
 Модули:
-    essdiag.core: расчет ESS и диагностика.
+    essdiag.constants: все константы пакета и программы bin/essdiag.
     essdiag.validation: проверка весов и порога, исключения.
-    essdiag.__main__: интерфейс командной строки (essdiag и python -m essdiag).
+    essdiag.core: расчет ESS, диагностика и подробная сводка по весам.
+    essdiag.reader: чтение весов из CSV-файла с номерами строк.
 
 Связи между модулями:
-    __init__ только собирает публичный интерфейс из core и validation. core считает и формирует заключение,
-    validation проверяет все входные данные, __main__ читает CSV-файл и вызывает diagnose_weights.
+    constants ничего не импортирует из пакета, остальные модули берут значения из него. validation проверяет все
+    входные данные, core считает и формирует заключение, вызывая validation, reader читает файл и тоже опирается
+    на validation. __init__ только собирает публичный интерфейс. Программа командной строки лежит вне пакета,
+    в файле bin/essdiag: она делает import essdiag и обращается ко всему через это имя.
 
 Пример использования:
     >>> import essdiag
@@ -34,15 +39,18 @@
     4.0
     >>> essdiag.diagnose_weights([1.0, 0.0, 0.0, 0.0]).reliable
     False
+    >>> essdiag.constants.POROG_PO_UMOLCHANIYU
+    0.5
 """
 
 from typing import Final
 
+from essdiag import constants, core, reader, validation
 from essdiag.core import WeightDiagnosis, diagnose_weights, effective_sample_size, ess_fraction
 from essdiag.validation import OshibkaPoroga, OshibkaVesov, OshibkaVhodnyhDannyh
 
-__version__: Final[str] = "0.1.0"
-"""Версия пакета: единственное место, где она записана; pyproject.toml читает ее отсюда при сборке."""
+__version__: Final[str] = constants.VERSIYA_PAKETA
+"""Версия пакета, взятая из essdiag.constants.VERSIYA_PAKETA, где она записана единственный раз."""
 
 __all__: Final[list[str]] = [
     "OshibkaPoroga",
@@ -50,8 +58,16 @@ __all__: Final[list[str]] = [
     "OshibkaVhodnyhDannyh",
     "WeightDiagnosis",
     "__version__",
+    "constants",
+    "core",
     "diagnose_weights",
     "effective_sample_size",
     "ess_fraction",
+    "reader",
+    "validation",
 ]
 """Публичный интерфейс пакета: имена, которые импортирует from essdiag import *."""
+
+
+if __name__ == "__main__":
+    pass

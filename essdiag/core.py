@@ -35,8 +35,9 @@
 
 Связи с другими модулями:
     Все проверки входных данных выполняет essdiag.validation (функции proverit_vesa и proverit_porog),
-    этот модуль только считает. Функции модуля экспортирует essdiag.__init__, а интерфейс командной строки
-    essdiag.__main__ вызывает diagnose_weights.
+    этот модуль только считает. Порог по умолчанию, тексты предупреждений и ключи сводки берутся
+    из essdiag.constants. Функции модуля экспортирует essdiag.__init__, а программа bin/essdiag вызывает
+    diagnose_weights и, при флаге --podrobno, sobrat_podrobnosti и oformit_podrobnosti.
 
 Классы:
     WeightDiagnosis: неизменяемый результат диагностики массива весов.
@@ -45,6 +46,8 @@
     effective_sample_size: эффективный размер выборки по формуле Киша.
     ess_fraction: доля эффективного размера выборки от числа наблюдений.
     diagnose_weights: полная диагностика весов с заключением о надежности.
+    sobrat_podrobnosti: подробная сводка по весам и доминирующим наблюдениям.
+    oformit_podrobnosti: подробная сводка в виде текста для печати.
 
 Пример использования:
     >>> diagnoz = diagnose_weights([1.0, 1.0, 1.0, 1.0])
@@ -57,42 +60,28 @@
 
 import math
 from dataclasses import dataclass
-from typing import Final
 
 import numpy as np
 import numpy.typing as npt
 
+from essdiag.constants import (
+    DOLYA_POCHTI_VSEGO_VESA,
+    DOLYA_POLOVINY_VESA,
+    DOPUSK_SRAVNENIYA_DOLEI,
+    KLYUCH_CHISLO_NABLYUDENII,
+    KLYUCH_CHISLO_NULEVYH,
+    KLYUCH_MAKSIMALNAYA_DOLYA,
+    KLYUCH_NESUT_POCHTI_VSE,
+    KLYUCH_NESUT_POLOVINU,
+    KLYUCH_SUMMA_VESOV,
+    KONETS_STROKI,
+    MINIMALNOE_CHISLO_DLYA_SRAVNENIYA,
+    MINIMALNYI_ESS,
+    POROG_PO_UMOLCHANIYU,
+    PREDUPREZHDENIE_MALYI_ESS,
+    PREDUPREZHDENIE_ODINAKOVYE_VESA,
+)
 from essdiag.validation import proverit_porog, proverit_vesa
-
-POROG_PO_UMOLCHANIYU: Final[float] = 0.5
-"""Порог доли ESS по умолчанию.
-
-Веса признаются надежными, если эффективный размер выборки составляет не меньше половины числа наблюдений.
-Это соответствует эффекту плана Киша n / ESS <= 2, то есть росту стандартной ошибки взвешенного среднего
-не более чем в sqrt(2), примерно в 1.41 раза.
-"""
-
-MINIMALNYI_ESS: Final[float] = 10.0
-"""Минимальный эффективный размер выборки без предупреждения.
-
-Доля ESS не учитывает абсолютный размер выборки: веса [5.0] дают долю 1 и признаются надежными, хотя оценка
-держится на одном наблюдении. Если ESS меньше этого значения, в заключение добавляется предупреждение.
-Значение 10 является практическим ориентиром, а не теоретической границей; на поле reliable предупреждение
-не влияет, так как по заданию надежность определяется только долей ESS.
-"""
-
-MINIMALNOE_CHISLO_DLYA_SRAVNENIYA: Final[int] = 2
-"""Наименьшее число весов, при котором имеет смысл предупреждение о том, что все веса одинаковы."""
-
-PREDUPREZHDENIE_ODINAKOVYE_VESA: Final[str] = " Внимание: все веса одинаковы, а ESS не зависит от масштаба весов, " \
-    "поэтому ESS совпадает с числом наблюдений, каким бы ни было их общее значение. " \
-    "Если веса получены оценщиком, убедитесь, что он не выродился в константу."
-"""Предупреждение, которое добавляется к заключению, если все веса одинаковы."""
-
-PREDUPREZHDENIE_MALYI_ESS: Final[str] = f" Внимание: ESS меньше {MINIMALNYI_ESS:g}, оценка опирается " \
-    "на слишком малое число эффективных наблюдений независимо от равномерности весов " \
-    "(вывод о надежности сделан только по доле ESS)."
-"""Предупреждение, которое добавляется к заключению, если ESS меньше MINIMALNYI_ESS."""
 
 
 @dataclass(frozen=True)
@@ -317,3 +306,80 @@ def diagnose_weights(weights: npt.ArrayLike, threshold: float = POROG_PO_UMOLCHA
     if znachenie_ess < MINIMALNYI_ESS:
         zaklyuchenie += PREDUPREZHDENIE_MALYI_ESS
     return WeightDiagnosis(ess=znachenie_ess, ess_fraction=dolya_ess, reliable=nadezhno, message=zaklyuchenie)
+
+
+def sobrat_podrobnosti(vesa_dlya_svodki: npt.NDArray[np.float64]) -> dict[str, float]:
+    """Вычисляет подробную сводку по весам для флага --podrobno.
+
+    Сводка показывает, откуда берется низкая доля ESS. Если максимальная доля одного веса велика или половину
+    суммарного веса несут единицы наблюдений, результат держится на немногих доминирующих наблюдениях. Если
+    велико число нулевых весов, значительная часть выборки отброшена взвешиванием.
+
+    Число наблюдений, несущих заданную долю суммарного веса, вычисляется так: веса сортируются по убыванию,
+    накапливаются, и берется наименьшее число первых весов, сумма которых достигает нужной доли (с допуском
+    DOPUSK_SRAVNENIYA_DOLEI на ошибку округления).
+
+    Args:
+        vesa_dlya_svodki: Проверенный одномерный массив весов с положительной суммой.
+
+    Returns:
+        Словарь с шестью ключами: KLYUCH_CHISLO_NABLYUDENII (общее число весов), KLYUCH_SUMMA_VESOV (сумма весов),
+        KLYUCH_MAKSIMALNAYA_DOLYA (доля наибольшего веса), KLYUCH_CHISLO_NULEVYH (число нулевых весов),
+        KLYUCH_NESUT_POLOVINU и KLYUCH_NESUT_POCHTI_VSE (сколько наблюдений несут 50% и 90% суммарного веса).
+        Числа наблюдений хранятся как целые числа, доли и сумма как вещественные.
+
+    Examples:
+        >>> svodka = sobrat_podrobnosti(np.array([3.0, 1.0, 0.0]))
+        >>> svodka[KLYUCH_NESUT_POLOVINU], svodka[KLYUCH_NESUT_POCHTI_VSE]
+        (1, 2)
+    """
+    obshchaya_summa = float(vesa_dlya_svodki.sum())
+    po_ubyvaniyu = np.sort(vesa_dlya_svodki)[::-1]
+    nakoplennye_doli: npt.NDArray[np.float64] = np.cumsum(po_ubyvaniyu) / obshchaya_summa
+    nesut_polovinu = int(np.searchsorted(nakoplennye_doli, DOLYA_POLOVINY_VESA - DOPUSK_SRAVNENIYA_DOLEI)) + 1
+    nesut_pochti_vse = int(np.searchsorted(nakoplennye_doli, DOLYA_POCHTI_VSEGO_VESA - DOPUSK_SRAVNENIYA_DOLEI)) + 1
+    return {
+        KLYUCH_CHISLO_NABLYUDENII: int(vesa_dlya_svodki.size),
+        KLYUCH_SUMMA_VESOV: obshchaya_summa,
+        KLYUCH_MAKSIMALNAYA_DOLYA: float(vesa_dlya_svodki.max()) / obshchaya_summa,
+        KLYUCH_CHISLO_NULEVYH: int(np.count_nonzero(vesa_dlya_svodki == 0)),
+        KLYUCH_NESUT_POLOVINU: nesut_polovinu,
+        KLYUCH_NESUT_POCHTI_VSE: nesut_pochti_vse,
+    }
+
+
+def oformit_podrobnosti(svodka: dict[str, float]) -> str:
+    """Превращает подробную сводку в текст для печати.
+
+    Args:
+        svodka: Словарь, вычисленный функцией sobrat_podrobnosti.
+
+    Returns:
+        Шесть строк вида "название: значение", соединенных переводом строки. Числа наблюдений печатаются как
+        целые числа, сумма весов в кратком формате, доля наибольшего веса в процентах.
+
+    Examples:
+        >>> svodka_primera = sobrat_podrobnosti(np.array([3.0, 1.0, 0.0]))
+        >>> tekst_primera = oformit_podrobnosti(svodka_primera)
+        >>> print(tekst_primera)
+        Число наблюдений: 3
+        Сумма весов: 4
+        Максимальная доля одного веса: 75.0%
+        Нулевых весов: 1
+        Наблюдений, несущих 50% суммарного веса: 1 из 3
+        Наблюдений, несущих 90% суммарного веса: 2 из 3
+    """
+    vsego = int(svodka[KLYUCH_CHISLO_NABLYUDENII])
+    stroki_svodki = (
+        f"Число наблюдений: {vsego}",
+        f"Сумма весов: {svodka[KLYUCH_SUMMA_VESOV]:g}",
+        f"Максимальная доля одного веса: {svodka[KLYUCH_MAKSIMALNAYA_DOLYA]:.1%}",
+        f"Нулевых весов: {int(svodka[KLYUCH_CHISLO_NULEVYH])}",
+        f"Наблюдений, несущих 50% суммарного веса: {int(svodka[KLYUCH_NESUT_POLOVINU])} из {vsego}",
+        f"Наблюдений, несущих 90% суммарного веса: {int(svodka[KLYUCH_NESUT_POCHTI_VSE])} из {vsego}",
+    )
+    return KONETS_STROKI.join(stroki_svodki)
+
+
+if __name__ == "__main__":
+    pass

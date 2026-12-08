@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""essdiag: проверка весов наблюдений из CSV-файла без написания кода.
+
+Программа командной строки пакета essdiag, его "лицо". Она читает CSV-файл с одним столбцом весов, проводит
+диагностику вырождения весов, печатает заключение и завершает работу с кодом, который можно проверить
+в сценариях оболочки. После установки пакета командой pip install этот файл становится командой essdiag.
+
+Связи с пакетом:
+    Программа подключает пакет одной строкой import essdiag и обращается ко всему через это имя.
+    essdiag.reader.prochitat_vesa читает файл и запоминает номера строк.
+    essdiag.diagnose_weights проводит диагностику, essdiag.core.sobrat_podrobnosti и oformit_podrobnosti
+    готовят подробную сводку для флага --podrobno.
+    essdiag.validation.proverit_porog проверяет --threshold, а свойство pozitsiya исключения OshibkaVesov
+    превращается в номер строки файла с плохим весом.
+    essdiag.constants хранит коды возврата, надписи справки и все остальные значения программы.
+
+Пример запуска:
+    essdiag weights.csv --threshold 0.5
+    essdiag weights.csv --podrobno
+    essdiag excel_ru.csv --desyatichnaya-zapyataya --json
+
+Формат входного файла описан в документации модуля essdiag.reader: один столбец чисел, заголовок необязателен,
+кодировка UTF-8, для Excel с русскими настройками нужен флаг --desyatichnaya-zapyataya.
+
+Формат вывода:
+    По умолчанию печатается текстовый отчет. С флагом --json печатается один JSON-объект с полями ess,
+    ess_fraction, reliable и message (и podrobnosti вместе с флагом --podrobno) без каких-либо других строк,
+    чтобы вывод можно было разобрать программно. Сообщения об ошибках ввода в обоих режимах печатаются
+    в поток ошибок.
+
+Коды возврата:
+    0: веса надежны, доля ESS не ниже порога.
+    1: веса ненадежны, доля ESS ниже порога.
+    2: ошибка ввода (файл не найден или не читается, неверный формат файла, некорректные веса или порог).
+    Это стандартный код ошибки модуля argparse.
+
+Функции:
+    razobrat_porog: преобразует текст аргумента --threshold в проверенный порог.
+"""
+
+import argparse
+import json
+from dataclasses import asdict
+
+import numpy as np
+
+import essdiag
+
+
+def razobrat_porog(tekst_poroga: str) -> float:
+    """Преобразует текст аргумента --threshold в проверенный порог.
+
+    Функция передается в параметр type аргумента argparse. Проверку выполняет essdiag.validation.proverit_porog
+    (она же принимает запись с десятичной запятой, например 0,7), а эта функция лишь превращает ее исключение
+    в argparse.ArgumentTypeError, чтобы argparse показал понятное сообщение и завершил программу с кодом 2.
+
+    Args:
+        tekst_poroga: Значение аргумента в том виде, в каком его ввел пользователь.
+
+    Returns:
+        Порог из отрезка [0, 1].
+
+    Raises:
+        argparse.ArgumentTypeError: Если текст не является числом или число вне отрезка [0, 1].
+    """
+    try:
+        return essdiag.validation.proverit_porog(tekst_poroga)
+    except essdiag.OshibkaPoroga as oshibka_poroga:
+        raise argparse.ArgumentTypeError(f"{oshibka_poroga}, доля не может быть больше целого и меньше ничего, "
+                                         "даже если очень хочется") from oshibka_poroga
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(prog=essdiag.constants.IMYA_PROGRAMMY,
+                                     description=essdiag.constants.OPISANIE_PROGRAMMY,
+                                     epilog=essdiag.constants.EPILOG_SPRAVKI, add_help=False)
+    parser.add_argument("-h", "--help", action="help", help="показать эту справку и выйти")
+    parser.add_argument("fail_vesov", metavar="input.csv",
+                        help="CSV-файл с одним столбцом весов, заголовок необязателен")
+    parser.add_argument("--threshold", type=razobrat_porog, default=essdiag.constants.POROG_PO_UMOLCHANIYU,
+                        help="порог доли ESS из отрезка [0, 1], по умолчанию %(default)s")
+    parser.add_argument("--desyatichnaya-zapyataya", action="store_true",
+                        help="файл из Excel с русскими настройками: числа вида 0,5 и разделитель столбцов ;")
+    parser.add_argument("--podrobno", action="store_true",
+                        help="дополнительно вывести сводку по весам и доминирующим наблюдениям")
+    parser.add_argument("--json", dest="v_formate_json", action="store_true",
+                        help="вывести результат одним JSON-объектом для программной обработки")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {essdiag.__version__}",
+                        help="показать версию программы и выйти")
+    argumenty = parser.parse_args()
+    put_k_vesam: str = argumenty.fail_vesov
+    porog: float = argumenty.threshold
+    vybrannyi_razdelitel = essdiag.constants.RAZDELITEL_RUSSKOGO_EXCEL if argumenty.desyatichnaya_zapyataya \
+        else essdiag.constants.RAZDELITEL_PO_UMOLCHANIYU
+    try:
+        vesa_iz_faila = essdiag.reader.prochitat_vesa(put_k_vesam, vybrannyi_razdelitel)
+    except (FileNotFoundError, IsADirectoryError):
+        parser.error(f"файл не найден: {put_k_vesam}, взвешивать пустоту essdiag пока не научился")
+    except essdiag.OshibkaVesov as oshibka_formata:
+        parser.error(f"{put_k_vesam}, {oshibka_formata}, а essdiag ест только аккуратные столбики")
+    except UnicodeDecodeError:
+        parser.error(f"файл {put_k_vesam} не в кодировке UTF-8, пересохраните его в UTF-8 (в Excel: CSV UTF-8), "
+                     "кириллица в других кодировках essdiag не по зубам")
+    except OSError as oshibka_chteniya:
+        parser.error(f"не удалось прочитать {put_k_vesam}: {oshibka_chteniya}, файл явно что-то скрывает")
+    massiv_vesov = np.array(vesa_iz_faila.vesa, dtype=np.float64)
+    if not argumenty.v_formate_json:
+        print(essdiag.constants.STROKA_HODA_RABOTY)
+    try:
+        diagnoz = essdiag.diagnose_weights(massiv_vesov, porog)
+    except essdiag.OshibkaVhodnyhDannyh as oshibka_vesov:
+        nomer_v_massive = oshibka_vesov.pozitsiya if isinstance(oshibka_vesov, essdiag.OshibkaVesov) else None
+        mesto_v_faile = ""
+        if nomer_v_massive is not None and 0 <= nomer_v_massive < len(vesa_iz_faila.nomera_strok):
+            mesto_v_faile = f" (строка {vesa_iz_faila.nomera_strok[nomer_v_massive]} файла {put_k_vesam})"
+        parser.error(f"{oshibka_vesov}{mesto_v_faile}, с такими весами даже весы бессильны")
+    podrobnosti = essdiag.core.sobrat_podrobnosti(massiv_vesov) if argumenty.podrobno else None
+    if argumenty.v_formate_json:
+        rezultat: dict[str, object] = dict(asdict(diagnoz))
+        if podrobnosti is not None:
+            rezultat[essdiag.constants.KLYUCH_PODROBNOSTI_JSON] = podrobnosti
+        tekst_json = json.dumps(rezultat, ensure_ascii=False, indent=essdiag.constants.OTSTUP_JSON)
+        print(tekst_json)
+    else:
+        print(f"ESS: {diagnoz.ess:.4f}")
+        print(f"Доля ESS: {diagnoz.ess_fraction:.4f}")
+        print(f"Порог: {porog}")
+        if podrobnosti is not None:
+            tekst_svodki = essdiag.core.oformit_podrobnosti(podrobnosti)
+            print(tekst_svodki)
+        print(diagnoz.message)
+        itogovaya_stroka = essdiag.constants.ITOG_NADEZHNO if diagnoz.reliable else essdiag.constants.ITOG_NENADEZHNO
+        print(itogovaya_stroka)
+    kod_vozvrata = essdiag.constants.KOD_NADEZHNO if diagnoz.reliable else essdiag.constants.KOD_NENADEZHNO
+    raise SystemExit(kod_vozvrata)
